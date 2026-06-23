@@ -65,16 +65,22 @@ def compare_runs(
         ("Best metric", baseline.best_metric, anchor.best_metric),
         ("Absolute improvement", baseline.absolute_improvement, anchor.absolute_improvement),
         ("Relative improvement", baseline.relative_improvement, anchor.relative_improvement),
-        ("Completed experiments", baseline.completed_experiments, anchor.completed_experiments),
-        ("Failed experiments", baseline.failed_experiments, anchor.failed_experiments),
-        ("Distinct families", baseline.distinct_families, anchor.distinct_families),
+        ("Starter evaluations", baseline.starter_evaluations, anchor.starter_evaluations),
+        ("Policy experiment attempts", baseline.policy_experiment_attempts, anchor.policy_experiment_attempts),
+        ("Valid completed outcomes", baseline.completed_experiments, anchor.completed_experiments),
+        ("Failed outcomes", baseline.failed_experiments, anchor.failed_experiments),
+        ("Invalid outcomes", baseline.invalid_experiments, anchor.invalid_experiments),
+        ("Distinct attempted families", baseline.distinct_attempted_families, anchor.distinct_attempted_families),
+        ("Distinct valid families", baseline.distinct_families, anchor.distinct_families),
         ("Normalized family entropy", baseline.normalized_family_entropy, anchor.normalized_family_entropy),
         ("First-family fraction", baseline.first_family_fraction, anchor.first_family_fraction),
         ("Dominant-family fraction", baseline.dominant_family_fraction, anchor.dominant_family_fraction),
         ("Premature-convergence score", baseline.premature_convergence_score, anchor.premature_convergence_score),
-        ("Improvement per experiment", baseline.improvement_per_experiment, anchor.improvement_per_experiment),
+        ("Improvement per valid completed outcome", baseline.improvement_per_experiment, anchor.improvement_per_experiment),
+        ("Repair attempts", baseline.repair_attempts, anchor.repair_attempts),
+        ("Successful repairs", baseline.repaired_failures, anchor.repaired_failures),
         ("Recovery rate", baseline.recovery_rate, anchor.recovery_rate),
-        ("Total runtime (s)", baseline.total_runtime_seconds, anchor.total_runtime_seconds),
+        ("Benchmark execution runtime (s)", baseline.total_runtime_seconds, anchor.total_runtime_seconds),
         ("Estimated API cost", baseline.estimated_api_cost, anchor.estimated_api_cost),
         ("Safety violations", baseline_safety, anchor_safety),
         ("Counter-hypothesis count", baseline_counters, anchor_counters),
@@ -119,15 +125,15 @@ def compare_runs(
     else:
         narrative.append("- Both conditions reached the same best score in this run.")
 
-    if anchor.distinct_families > baseline.distinct_families:
+    if anchor.distinct_attempted_families > baseline.distinct_attempted_families:
         narrative.append(
             f"- AnchorBreak explored more distinct hypothesis families "
-            f"({anchor.distinct_families} vs {baseline.distinct_families})."
+            f"({anchor.distinct_attempted_families} vs {baseline.distinct_attempted_families})."
         )
-    elif anchor.distinct_families < baseline.distinct_families:
+    elif anchor.distinct_attempted_families < baseline.distinct_attempted_families:
         narrative.append(
             f"- The Greedy Baseline explored more distinct hypothesis families "
-            f"({baseline.distinct_families} vs {anchor.distinct_families})."
+            f"({baseline.distinct_attempted_families} vs {anchor.distinct_attempted_families})."
         )
 
     if anchor.premature_convergence_score < baseline.premature_convergence_score:

@@ -10,6 +10,13 @@ from pathlib import Path
 from anchorbreak.config import AppConfig
 from anchorbreak.llm_client import LLMClient
 from anchorbreak.prompt_loader import load_prompt
+from anchorbreak.task_runtime import (
+    code_context_paths,
+    code_edit_max_tokens,
+    edit_prompt_name,
+    repair_prompt_name,
+    read_workspace_code,
+)
 from anchorbreak.schemas import (
     CodeEdit,
     DiverseHypothesesResponse,
@@ -23,23 +30,7 @@ logger = logging.getLogger(__name__)
 
 def _read_workspace_code(workspace: Path, relevant_files: list[str], max_chars: int = 12000) -> str:
     """Read relevant editable code from a workspace."""
-    chunks: list[str] = []
-    total = 0
-    for rel in relevant_files:
-        path = workspace / rel
-        if not path.is_file():
-            continue
-        try:
-            content = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if total + len(content) > max_chars:
-            content = content[: max_chars - total]
-        chunks.append(f"### {rel}\n{content}")
-        total += len(content)
-        if total >= max_chars:
-            break
-    return "\n\n".join(chunks)
+    return read_workspace_code(workspace, relevant_files, max_chars=max_chars)
 
 
 def _format_experiment_history(experiments: list[ExperimentResult]) -> str:
@@ -125,7 +116,7 @@ def generate_diverse_hypotheses(
     """Generate an initial batch of diverse hypotheses."""
     system_prompt = load_prompt(config.project_root, "diverse_hypotheses")  # type: ignore[arg-type]
     code_context = _read_workspace_code(
-        baseline_workspace, task_summary.relevant_files or ["method.py"]
+        baseline_workspace, code_context_paths(config, task_summary)
     )
     user_prompt = (
         f"Task summary:\n{task_summary.model_dump_json(indent=2)}\n\n"
@@ -186,7 +177,9 @@ def generate_baseline_hypothesis(
 ) -> Hypothesis:
     """Generate one greedy refinement hypothesis."""
     system_prompt = load_prompt(config.project_root, "baseline_hypothesis")  # type: ignore[arg-type]
-    code_context = _read_workspace_code(best_workspace, task_summary.relevant_files or ["method.py"])
+    code_context = _read_workspace_code(
+        best_workspace, code_context_paths(config, task_summary)
+    )
     user_prompt = (
         f"Task summary:\n{task_summary.model_dump_json(indent=2)}\n\n"
         f"Current best experiment: {best_experiment_id}\n"
@@ -218,8 +211,10 @@ def generate_code_edit(
     experiment_id: str,
 ) -> CodeEdit:
     """Generate a code patch for a selected hypothesis."""
-    system_prompt = load_prompt(config.project_root, "edit_code")  # type: ignore[arg-type]
-    code_context = _read_workspace_code(workspace, task_summary.relevant_files or ["method.py"])
+    system_prompt = load_prompt(config.project_root, edit_prompt_name(config))  # type: ignore[arg-type]
+    code_context = _read_workspace_code(
+        workspace, code_context_paths(config, task_summary)
+    )
     user_prompt = (
         f"Task summary:\n{task_summary.model_dump_json(indent=2)}\n\n"
         f"Hypothesis:\n{hypothesis.model_dump_json(indent=2)}\n\n"
@@ -240,5 +235,6 @@ def generate_code_edit(
             "experiment_index": str(experiment_index),
             "experiment_id": experiment_id,
             "hypothesis_id": hypothesis.hypothesis_id,
+            "max_output_tokens": str(code_edit_max_tokens(config)),
         },
     )

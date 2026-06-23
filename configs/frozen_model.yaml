@@ -27,4 +27,5 @@ llm:
   base_url: null
   temperature: 0.2
   max_output_tokens: 4000
+  code_edit_max_output_tokens: 12000
   max_retries: 3

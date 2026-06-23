@@ -17,6 +17,17 @@ class TaskConfig(BaseModel):
     editable_paths: list[str]
     protected_paths: list[str]
     baseline_command: list[str]
+    benchmark_kind: Literal["bounded_mock", "mlrc"] = "bounded_mock"
+    files_to_modify: list[str] | None = None
+    hash_paths: list[str] | None = None
+    skip_method_contract: bool | None = None
+    edit_prompt: str | None = None
+    python_executable: str | None = None
+    extra_pythonpath: list[Path] = Field(default_factory=list)
+    run_env: dict[str, str] = Field(default_factory=dict)
+    prepare_command: list[str] | None = None
+    prepare_cwd: Path | None = None
+    prepare_marker: str | None = None
     inspector_exclude: list[str] = Field(default_factory=list)
 
     @field_validator("editable_paths", "protected_paths")
@@ -58,6 +69,7 @@ class MetricConfig(BaseModel):
     regex: str | None = None
     output_file: str | None = None
     json_key: str | None = None
+    json_list_key: str | None = None
 
     @model_validator(mode="after")
     def validate_source_requirements(self) -> MetricConfig:
@@ -79,6 +91,7 @@ class LLMConfig(BaseModel):
     base_url: str | None = None
     temperature: float = Field(ge=0.0, le=2.0, default=0.2)
     max_output_tokens: int = Field(ge=1, default=4000)
+    code_edit_max_output_tokens: int | None = Field(default=None, ge=1)
     max_retries: int = Field(ge=0, default=1)
 
 
@@ -114,6 +127,18 @@ def _resolve_path(base: Path, value: str | Path) -> Path:
     if path.is_absolute():
         return path.resolve()
     return (base / path).resolve()
+
+
+def _resolve_project_root(config_path: Path) -> Path:
+    """Find AnchorBreak project root for configs under configs/ or runs/."""
+    resolved = config_path.resolve()
+    for parent in (resolved.parent, *resolved.parents):
+        if (parent / "prompts").is_dir() and (parent / "src" / "anchorbreak").is_dir():
+            return parent
+    project_root = resolved.parent.parent
+    if project_root.name == "configs":
+        project_root = project_root.parent
+    return project_root
 
 
 def load_frozen_llm_config(frozen_path: Path) -> dict[str, Any]:
@@ -181,9 +206,7 @@ def load_config(
         if frozen_path.exists():
             raw["llm"] = {**raw.get("llm", {}), **load_frozen_llm_config(frozen_path)}
 
-    project_root = config_path.parent.parent
-    if project_root.name == "configs":
-        project_root = project_root.parent
+    project_root = _resolve_project_root(config_path)
 
     # Resolve task paths relative to project root
     task_data = raw.get("task", {})
@@ -191,6 +214,12 @@ def load_config(
         task_data["repository_path"] = _resolve_path(
             project_root, task_data["repository_path"]
         )
+    if "prepare_cwd" in task_data and task_data["prepare_cwd"]:
+        task_data["prepare_cwd"] = _resolve_path(project_root, task_data["prepare_cwd"])
+    if "extra_pythonpath" in task_data:
+        task_data["extra_pythonpath"] = [
+            _resolve_path(project_root, path) for path in task_data["extra_pythonpath"]
+        ]
 
     logging_data = raw.get("logging", {})
     if "run_directory" in logging_data:

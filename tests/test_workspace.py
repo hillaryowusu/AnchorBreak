@@ -69,3 +69,14 @@ def test_no_cleanup_when_save_enabled(mock_benchmark_dir: Path, tmp_path: Path):
     workspace = manager.create_baseline_workspace()
     manager.cleanup(workspace)
     assert workspace.exists()
+
+
+def test_reset_from_parent(mock_benchmark_dir: Path, tmp_path: Path):
+    run_dir = tmp_path / "run"
+    manager = WorkspaceManager(mock_benchmark_dir, run_dir)
+    parent = manager.create_baseline_workspace()
+    child = manager.create_experiment_workspace(parent, "exp_001")
+    (child / "method.py").write_text("# corrupted by failed patch\n")
+
+    manager.reset_from_parent(child, parent)
+    assert (child / "method.py").read_text() == (parent / "method.py").read_text()

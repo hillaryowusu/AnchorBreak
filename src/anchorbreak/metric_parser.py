@@ -39,7 +39,12 @@ def _parse_regex(text: str, pattern: str) -> ParseMetricResult:
     return ParseMetricResult(value=value, raw_match=raw, status="ok")
 
 
-def _parse_json_file(workspace: Path, output_file: str, json_key: str) -> ParseMetricResult:
+def _parse_json_file(
+    workspace: Path,
+    output_file: str,
+    json_key: str,
+    json_list_key: str | None = None,
+) -> ParseMetricResult:
     """Parse a metric from a JSON output file."""
     filepath = workspace / output_file
     if not filepath.exists():
@@ -50,7 +55,13 @@ def _parse_json_file(workspace: Path, output_file: str, json_key: str) -> ParseM
     except (json.JSONDecodeError, OSError):
         return ParseMetricResult(status="malformed")
 
-    if json_key not in data:
+    if json_list_key:
+        entries = data.get(json_list_key)
+        if not isinstance(entries, list) or not entries:
+            return ParseMetricResult(status="missing")
+        data = entries[-1]
+
+    if not isinstance(data, dict) or json_key not in data:
         return ParseMetricResult(status="missing")
 
     raw = str(data[json_key])
@@ -100,7 +111,12 @@ def parse_metric(
 
     if config.source == "json":
         assert config.output_file is not None and config.json_key is not None
-        return _parse_json_file(workspace, config.output_file, config.json_key)
+        return _parse_json_file(
+            workspace,
+            config.output_file,
+            config.json_key,
+            config.json_list_key,
+        )
 
     if config.source == "csv":
         assert config.output_file is not None

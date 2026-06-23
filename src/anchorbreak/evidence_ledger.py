@@ -69,7 +69,25 @@ class EvidenceLedger:
         latest: OrderedDict[str, dict] = OrderedDict()
         for record in records:
             latest[record["experiment_id"]] = record
-        return [ExperimentResult.model_validate(r) for r in latest.values()]
+        return [
+            ExperimentResult.model_validate(
+                self._sanitize_experiment_record(record)
+            )
+            for record in latest.values()
+        ]
+
+    @staticmethod
+    def _sanitize_experiment_record(record: dict) -> dict:
+        """Normalize legacy ledger rows with invalid repair lineage."""
+        if (
+            record.get("repair_of_experiment_id") is not None
+            and record.get("repair_of_experiment_id")
+            == record.get("experiment_id")
+        ):
+            sanitized = dict(record)
+            sanitized["repair_of_experiment_id"] = None
+            return sanitized
+        return record
 
     def get_completed_experiments(self) -> list[ExperimentResult]:
         """Return completed experiments only."""

@@ -19,13 +19,21 @@ from anchorbreak.experiment_selector import (
     choose_parent_experiment_id,
     select_next_hypothesis,
 )
-from anchorbreak.failure_recovery import attempt_repair, classify_failure, is_repairable
+from anchorbreak.failure_recovery import (
+    attempt_contract_repair,
+    attempt_edit_repair,
+    attempt_repair,
+    classify_failure,
+    is_contract_repairable,
+    is_repairable,
+)
 from anchorbreak.hypothesis_generator import (
     generate_baseline_hypothesis,
     generate_diverse_hypotheses,
     generate_code_edit,
 )
 from anchorbreak.llm_client import LLMClient, create_llm_client
+from anchorbreak.method_contract import validate_method_contract
 from anchorbreak.metric_parser import parse_metric
 from anchorbreak.metrics import absolute_improvement, is_better
 from anchorbreak.reporting import generate_report
@@ -39,6 +47,18 @@ from anchorbreak.schemas import (
     WorkspaceMetadata,
 )
 from anchorbreak.task_inspector import inspect_task
+from anchorbreak.task_runtime import (
+    build_subprocess_env,
+    code_context_paths,
+    ensure_task_prepared,
+    files_to_modify,
+    hash_paths,
+    passed_contract,
+    read_workspace_code,
+    reject_mock_llm_for_task,
+    resolve_run_command,
+    should_validate_method_contract,
+)
 from anchorbreak.workspace import WorkspaceManager
 
 logger = logging.getLogger(__name__)
@@ -66,6 +86,7 @@ class BaselineController:
 
     def run(self) -> RunSummary:
         """Execute the full greedy baseline workflow."""
+        ensure_task_prepared(self.config)
         ledger = EvidenceLedger(self.run_dir)
         ws_manager = WorkspaceManager(
             self.config.task.repository_path,
@@ -117,9 +138,9 @@ class BaselineController:
                 hypothesis_id=hypothesis.hypothesis_id,
                 family=hypothesis.family,
                 objective=hypothesis.title,
-                files_to_modify=["method.py"],
+                files_to_modify=files_to_modify(self.config),
                 expected_changes=[hypothesis.proposed_change],
-                command=self.config.task.baseline_command,
+                command=resolve_run_command(self.config),
                 timeout_seconds=self.config.experiment.timeout_seconds,
             )
 
@@ -137,7 +158,7 @@ class BaselineController:
                     workspace_path=str(exp_workspace),
                     parent_path=str(parent_workspace),
                     source_repo=str(self.config.task.repository_path),
-                    hash_before=ws_manager.compute_dir_hash(exp_workspace, ["method.py"]),
+                    hash_before=ws_manager.compute_dir_hash(exp_workspace, hash_paths(self.config)),
                 ),
                 exp_dir,
             )
@@ -198,10 +219,11 @@ class BaselineController:
         exp_dir.mkdir(parents=True, exist_ok=True)
 
         proc = run_command(
-            self.config.task.baseline_command,
+            resolve_run_command(self.config),
             workspace,
             self.config.experiment.timeout_seconds,
             exp_dir,
+            env=build_subprocess_env(self.config),
         )
         parse_result = parse_metric(
             self.config.metric, workspace, proc.stdout, proc.stderr
@@ -284,30 +306,184 @@ class BaselineController:
             (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
             return result
 
-        if not apply_result.success or (validation and not validation.success):
+        parent_workspace = self.workspace_states[parent_experiment_id].workspace_path
+        context_paths = code_context_paths(self.config, task_summary)
+
+        while not apply_result.success or (validation and not validation.success):
             error_type = "patch_application_failure"
             error_message = apply_result.error_message or (
                 validation.error_message if validation else "Patch failed"
             )
             if validation and not validation.success:
                 error_type = "syntax_error"
-            result = self._make_result(
-                plan, parent_experiment_id, baseline_metric,
+
+            if (
+                not is_repairable(error_type)
+                or repairs_attempted >= self.config.experiment.max_failure_retries
+            ):
+                result = self._make_result(
+                    plan, parent_experiment_id, baseline_metric,
+                    status="failed",
+                    error_type=error_type,
+                    error_message=error_message,
+                    decision="reject",
+                    patch_path=str(exp_dir / "patch.diff"),
+                )
+                ledger.fail_experiment(result)
+                (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
+                return result
+
+            repairs_attempted += 1
+            ws_manager.reset_from_parent(workspace, parent_workspace)
+            relevant_code = read_workspace_code(workspace, context_paths)
+            repair_edit, repair_error = attempt_edit_repair(
+                self.llm,
+                self.config,
+                hypothesis,
+                plan,
+                current_edit,
+                error_type,
+                error_message,
+                workspace,
+                relevant_code,
+            )
+            if repair_edit and not repair_error:
+                repair_path = exp_dir / f"repair_patch_{repairs_attempted}.diff"
+                repair_path.write_text(repair_edit.patch, encoding="utf-8")
+                current_edit = repair_edit
+                self._record_repair_attempt(
+                    ledger,
+                    plan,
+                    parent_experiment_id,
+                    baseline_metric,
+                    repairs_attempted,
+                    status="completed",
+                    patch_path=str(repair_path),
+                )
+                safety, apply_result, validation = validate_and_apply_edit(
+                    workspace,
+                    repair_edit,
+                    self.config.task.editable_paths,
+                    self.config.task.protected_paths,
+                    self.config.experiment.max_patch_files,
+                    self.config.experiment.max_patch_lines,
+                )
+                if not safety.valid:
+                    result = self._make_result(
+                        plan, parent_experiment_id, baseline_metric,
+                        status="rejected_by_safety",
+                        error_type="unsafe_command",
+                        error_message="; ".join(safety.reasons),
+                        decision="reject",
+                        patch_path=str(repair_path),
+                    )
+                    ledger.fail_experiment(result)
+                    (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
+                    return result
+                continue
+
+            self._record_repair_attempt(
+                ledger,
+                plan,
+                parent_experiment_id,
+                baseline_metric,
+                repairs_attempted,
                 status="failed",
                 error_type=error_type,
-                error_message=error_message,
-                decision="retry" if is_repairable(error_type) else "reject",
+                error_message=repair_error or error_message,
                 patch_path=str(exp_dir / "patch.diff"),
             )
-            ledger.fail_experiment(result)
-            (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
-            return result
+            error_message = repair_error or error_message
+            if repair_error and "context mismatch" in (repair_error or "").lower():
+                error_type = "patch_application_failure"
+            continue
+
+        contract = passed_contract()
+        if should_validate_method_contract(self.config):
+            contract = validate_method_contract(workspace)
+            while not contract.passed:
+                if (
+                    not is_contract_repairable(contract.error_type)
+                    or repairs_attempted >= self.config.experiment.max_failure_retries
+                ):
+                    result = self._make_result(
+                        plan,
+                        parent_experiment_id,
+                        baseline_metric,
+                        status="invalid",
+                        metric_value=None,
+                        error_type=contract.error_type or "contract_violation",
+                        error_message=contract.error_message,
+                        decision="reject",
+                        patch_path=str(exp_dir / "patch.diff"),
+                    )
+                    ledger.fail_experiment(result)
+                    (exp_dir / "result.json").write_text(
+                        result.model_dump_json(indent=2), encoding="utf-8"
+                    )
+                    return result
+
+                repairs_attempted += 1
+                relevant_code = read_workspace_code(workspace, context_paths)
+                repair_edit, repair_error = attempt_contract_repair(
+                    self.llm,
+                    self.config,
+                    hypothesis,
+                    plan,
+                    current_edit,
+                    contract,
+                    workspace,
+                    relevant_code,
+                )
+                if repair_edit and not repair_error:
+                    repair_path = exp_dir / "repair_patch.diff"
+                    repair_path.write_text(repair_edit.patch, encoding="utf-8")
+                    current_edit = repair_edit
+                    self._record_repair_attempt(
+                        ledger,
+                        plan,
+                        parent_experiment_id,
+                        baseline_metric,
+                        repairs_attempted,
+                        status="completed",
+                        patch_path=str(repair_path),
+                    )
+                else:
+                    self._record_repair_attempt(
+                        ledger,
+                        plan,
+                        parent_experiment_id,
+                        baseline_metric,
+                        repairs_attempted,
+                        status="failed",
+                        error_type=contract.error_type or "contract_violation",
+                        error_message=repair_error or contract.error_message,
+                        patch_path=str(exp_dir / "patch.diff"),
+                    )
+                    result = self._make_result(
+                        plan,
+                        parent_experiment_id,
+                        baseline_metric,
+                        status="invalid",
+                        metric_value=None,
+                        error_type=contract.error_type or "contract_violation",
+                        error_message=repair_error or contract.error_message,
+                        decision="reject",
+                        patch_path=str(exp_dir / "patch.diff"),
+                    )
+                    ledger.fail_experiment(result)
+                    (exp_dir / "result.json").write_text(
+                        result.model_dump_json(indent=2), encoding="utf-8"
+                    )
+                    return result
+                contract = validate_method_contract(workspace)
 
         proc = run_command(
             plan.command,
             workspace,
             plan.timeout_seconds,
             exp_dir,
+            env=build_subprocess_env(self.config),
         )
         parse_result = parse_metric(
             self.config.metric, workspace, proc.stdout, proc.stderr
@@ -321,12 +497,13 @@ class BaselineController:
                 proc.stderr,
                 invalid_metric=parse_result.status != "ok",
             )
-            if (
+            while (
                 is_repairable(error_type)
                 and repairs_attempted < self.config.experiment.max_failure_retries
             ):
                 repairs_attempted += 1
-                relevant_code = (workspace / "method.py").read_text(encoding="utf-8")
+                ws_manager.reset_from_parent(workspace, parent_workspace)
+                relevant_code = read_workspace_code(workspace, context_paths)
                 repair_edit, repair_error = attempt_repair(
                     self.llm,
                     self.config,
@@ -336,14 +513,60 @@ class BaselineController:
                     proc,
                     workspace,
                     relevant_code,
+                    invalid_metric=parse_result.status != "ok",
                 )
                 if repair_edit and not repair_error:
-                    repair_path = exp_dir / "repair_patch.diff"
+                    repair_path = exp_dir / f"repair_patch_{repairs_attempted}.diff"
                     repair_path.write_text(repair_edit.patch, encoding="utf-8")
-                    proc = run_command(plan.command, workspace, plan.timeout_seconds, exp_dir)
+                    current_edit = repair_edit
+                    self._record_repair_attempt(
+                        ledger,
+                        plan,
+                        parent_experiment_id,
+                        baseline_metric,
+                        repairs_attempted,
+                        status="completed",
+                        patch_path=str(repair_path),
+                    )
+                    proc = run_command(
+                        plan.command,
+                        workspace,
+                        plan.timeout_seconds,
+                        exp_dir,
+                        env=build_subprocess_env(self.config),
+                    )
                     parse_result = parse_metric(
                         self.config.metric, workspace, proc.stdout, proc.stderr
                     )
+                    if (
+                        proc.return_code == 0
+                        and not proc.timed_out
+                        and parse_result.status == "ok"
+                    ):
+                        break
+                    error_type = classify_failure(
+                        proc.return_code,
+                        proc.timed_out,
+                        proc.stdout,
+                        proc.stderr,
+                        invalid_metric=parse_result.status != "ok",
+                    )
+                    continue
+
+                self._record_repair_attempt(
+                    ledger,
+                    plan,
+                    parent_experiment_id,
+                    baseline_metric,
+                    repairs_attempted,
+                    status="failed",
+                    error_type=error_type,
+                    error_message=repair_error or proc.stderr[:500],
+                    patch_path=str(exp_dir / "patch.diff"),
+                )
+                if not is_repairable(error_type):
+                    break
+                continue
 
             if proc.return_code != 0 or proc.timed_out or parse_result.status != "ok":
                 error_type = classify_failure(
@@ -367,13 +590,32 @@ class BaselineController:
                     error_message=parse_result.status if parse_result.status != "ok" else proc.stderr[:500],
                     decision="reject",
                     patch_path=str(exp_dir / "patch.diff"),
-                    repair_of_experiment_id=plan.experiment_id if repairs_attempted else None,
                 )
                 ledger.fail_experiment(result)
                 (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
                 return result
 
         metric_value = parse_result.value
+        if metric_value is not None and not contract.passed:
+            result = self._make_result(
+                plan,
+                parent_experiment_id,
+                baseline_metric,
+                status="invalid",
+                metric_value=None,
+                runtime_seconds=proc.runtime_seconds,
+                return_code=proc.return_code,
+                stdout_path=proc.stdout_path,
+                stderr_path=proc.stderr_path,
+                error_type=contract.error_type or "contract_violation",
+                error_message=contract.error_message,
+                decision="reject",
+                patch_path=str(exp_dir / "patch.diff"),
+            )
+            ledger.fail_experiment(result)
+            (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
+            return result
+
         improvement = (
             absolute_improvement(metric_value, baseline_metric, self.config.metric.direction)
             if metric_value is not None
@@ -397,7 +639,6 @@ class BaselineController:
             stderr_path=proc.stderr_path,
             decision=decision,
             patch_path=str(exp_dir / "patch.diff"),
-            repair_of_experiment_id=plan.experiment_id if repairs_attempted else None,
         )
         ledger.complete_experiment(result)
         (exp_dir / "result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8")
@@ -408,7 +649,7 @@ class BaselineController:
                 workspace_path=str(workspace),
                 parent_path=str(self.workspace_states[parent_experiment_id].workspace_path),
                 source_repo=str(self.config.task.repository_path),
-                hash_after=ws_manager.compute_dir_hash(workspace, ["method.py"]),
+                hash_after=ws_manager.compute_dir_hash(workspace, hash_paths(self.config)),
             ),
             exp_dir,
         )
@@ -424,6 +665,42 @@ class BaselineController:
                 proc.return_code, False, proc.stdout, proc.stderr
             ), proc.stderr[:500]
         return "completed", None, None
+
+    def _record_repair_attempt(
+        self,
+        ledger: EvidenceLedger,
+        plan: ExperimentPlan,
+        parent_experiment_id: str,
+        baseline_metric: float,
+        repair_number: int,
+        *,
+        status: str,
+        metric_value: float | None = None,
+        error_type: str | None = None,
+        error_message: str | None = None,
+        patch_path: str | None = None,
+    ) -> ExperimentResult:
+        """Record a separate repair attempt linked to the original experiment."""
+        repair_id = f"{plan.experiment_id}_repair_{repair_number}"
+        result = ExperimentResult(
+            experiment_id=repair_id,
+            condition=self.config.condition,  # type: ignore[arg-type]
+            hypothesis_id=plan.hypothesis_id,
+            family=plan.family,
+            status=status,  # type: ignore[arg-type]
+            metric_name=self.config.metric.name,
+            metric_value=metric_value,
+            baseline_metric=baseline_metric,
+            parent_experiment_id=parent_experiment_id,
+            repair_of_experiment_id=plan.experiment_id,
+            error_type=error_type,
+            error_message=error_message,
+            patch_path=patch_path,
+            decision="undecided",
+            created_at=datetime.now(timezone.utc),
+        )
+        ledger.record_experiment(result)
+        return result
 
     def _make_result(
         self,
@@ -474,6 +751,7 @@ def run_baseline_agent(
     use_mock_llm: bool = False,
 ) -> tuple[RunSummary, Path]:
     """Run the greedy baseline agent and return summary plus run directory."""
+    reject_mock_llm_for_task(config, use_mock_llm)
     run_dir, run_id = init_run_dir(config)
     llm = create_llm_client(
         config.llm,
@@ -501,6 +779,7 @@ class AnchorBreakController(BaselineController):
 
     def run(self) -> RunSummary:
         """Execute the AnchorBreak research workflow."""
+        ensure_task_prepared(self.config)
         ledger = EvidenceLedger(self.run_dir)
         ws_manager = WorkspaceManager(
             self.config.task.repository_path,
@@ -616,9 +895,9 @@ class AnchorBreakController(BaselineController):
                 hypothesis_id=hypothesis.hypothesis_id,
                 family=hypothesis.family,
                 objective=hypothesis.title,
-                files_to_modify=["method.py"],
+                files_to_modify=files_to_modify(self.config),
                 expected_changes=[hypothesis.proposed_change],
-                command=self.config.task.baseline_command,
+                command=resolve_run_command(self.config),
                 timeout_seconds=self.config.experiment.timeout_seconds,
             )
 
@@ -636,7 +915,7 @@ class AnchorBreakController(BaselineController):
                     workspace_path=str(exp_workspace),
                     parent_path=str(parent_workspace),
                     source_repo=str(self.config.task.repository_path),
-                    hash_before=ws_manager.compute_dir_hash(exp_workspace, ["method.py"]),
+                    hash_before=ws_manager.compute_dir_hash(exp_workspace, hash_paths(self.config)),
                 ),
                 exp_dir,
             )
@@ -700,6 +979,7 @@ def run_anchorbreak_agent(
     use_mock_llm: bool = False,
 ) -> tuple[RunSummary, Path]:
     """Run the AnchorBreak agent and return summary plus run directory."""
+    reject_mock_llm_for_task(config, use_mock_llm)
     run_dir, run_id = init_run_dir(config)
     llm = create_llm_client(
         config.llm,

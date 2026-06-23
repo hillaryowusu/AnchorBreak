@@ -31,7 +31,8 @@ IGNORE_EXTENSIONS = {
 
 RELEVANT_NAMES = {
     "readme.md", "readme.txt", "readme",
-    "method.py", "evaluate.py", "evaluation.py",
+    "method.py", "mymethod.py",
+    "evaluate.py", "evaluation.py",
     "main.py", "train.py", "config.json", "config.yaml",
     "requirements.txt", "pyproject.toml", "setup.py",
     "environment.yml", "background.txt", "research_problem.txt",
@@ -125,7 +126,7 @@ def inspect_task(
             continue
         discovered.append(rel)
 
-        if rel in ("method.py", "README.md") and len(relevant) < MAX_FILES:
+        if rel in ("method.py", "methods/MyMethod.py", "README.md") and len(relevant) < MAX_FILES:
             relevant.append(rel)
             if rel.lower().startswith("readme"):
                 readme_content = _read_bounded(path, min(MAX_FILE_SIZE, MAX_TOTAL_CHARS))

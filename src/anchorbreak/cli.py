@@ -24,6 +24,11 @@ from anchorbreak.run_context import (
 )
 from anchorbreak.schemas import ExperimentResult
 from anchorbreak.task_inspector import inspect_task
+from anchorbreak.task_runtime import (
+    build_subprocess_env,
+    ensure_task_prepared,
+    resolve_run_command,
+)
 from anchorbreak.workspace import WorkspaceManager
 
 app = typer.Typer(
@@ -96,6 +101,8 @@ def evaluate_baseline(
     """Run the starter baseline in an isolated workspace."""
     cfg = load_config(config)
 
+    ensure_task_prepared(cfg)
+
     if run_dir:
         run_path = run_dir.resolve()
         run_path.mkdir(parents=True, exist_ok=True)
@@ -129,10 +136,11 @@ def evaluate_baseline(
     exp_dir.mkdir(parents=True, exist_ok=True)
 
     result_proc = run_command(
-        cfg.task.baseline_command,
+        resolve_run_command(cfg),
         workspace,
         cfg.experiment.timeout_seconds,
         exp_dir,
+        env=build_subprocess_env(cfg),
     )
 
     # Parse metric
