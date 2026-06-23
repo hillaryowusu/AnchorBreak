@@ -35,6 +35,7 @@ def run_command(
     cwd: Path,
     timeout_seconds: int,
     log_dir: Path,
+    env: dict[str, str] | None = None,
 ) -> SubprocessResult:
     """Run a command safely in an isolated workspace."""
     cwd = cwd.resolve()
@@ -57,6 +58,7 @@ def run_command(
             stderr=subprocess.PIPE,
             text=True,
             start_new_session=True,
+            env=env,
         )
         try:
             stdout, stderr = proc.communicate(timeout=timeout_seconds)

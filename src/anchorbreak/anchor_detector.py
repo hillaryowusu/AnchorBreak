@@ -7,6 +7,7 @@ from collections import Counter
 from anchorbreak.config import AgentConfig
 from anchorbreak.diversity import (
     _family_label,
+    distinct_attempted_families,
     distinct_families,
     dominant_family_fraction,
     first_family_fraction,
@@ -16,21 +17,35 @@ from anchorbreak.metrics import is_better
 from anchorbreak.schemas import AnchorMetrics, ExperimentResult
 
 
-def _dominant_family(experiments: list[ExperimentResult]) -> str | None:
-    completed = [e for e in experiments if e.status == "completed" and e.family]
-    if not completed:
+def _dominant_family(
+    experiments: list[ExperimentResult],
+    *,
+    completed_only: bool = True,
+) -> str | None:
+    eligible = [
+        e for e in experiments
+        if e.family and (e.status == "completed" if completed_only else True)
+    ]
+    if not eligible:
         return None
-    counts = Counter(_family_label(e) for e in completed)
+    counts = Counter(_family_label(e) for e in eligible)
     return counts.most_common(1)[0][0]
 
 
-def _same_family_streak(experiments: list[ExperimentResult]) -> int:
-    completed = [e for e in experiments if e.status == "completed" and e.family]
-    if not completed:
+def _same_family_streak(
+    experiments: list[ExperimentResult],
+    *,
+    completed_only: bool = True,
+) -> int:
+    eligible = [
+        e for e in experiments
+        if e.family and (e.status == "completed" if completed_only else True)
+    ]
+    if not eligible:
         return 0
-    last_family = _family_label(completed[-1])
+    last_family = _family_label(eligible[-1])
     streak = 0
-    for e in reversed(completed):
+    for e in reversed(eligible):
         if _family_label(e) == last_family:
             streak += 1
         else:
@@ -94,19 +109,30 @@ def compute_anchor_metrics(
     metric_direction: str = "maximize",
     counter_hypotheses_used: int = 0,
     remaining_budget: int | None = None,
+    *,
+    completed_only: bool = True,
 ) -> AnchorMetrics:
     """Compute anchor metrics and determine if counter-hypothesis is required."""
     completed = [e for e in experiments if e.status == "completed"]
     total_completed = len(completed)
 
-    first_frac = first_family_fraction(experiments)
-    dominant_frac = dominant_family_fraction(experiments)
-    norm_entropy = normalized_entropy(experiments)
+    first_frac = first_family_fraction(
+        experiments,
+        completed_only=completed_only,
+    )
+    dominant_frac = dominant_family_fraction(
+        experiments,
+        completed_only=completed_only,
+    )
+    norm_entropy = normalized_entropy(
+        experiments,
+        completed_only=completed_only,
+    )
     score = premature_convergence_score(first_frac, dominant_frac, norm_entropy)
 
-    streak = _same_family_streak(experiments)
+    streak = _same_family_streak(experiments, completed_only=completed_only)
     since_improvement = _experiments_since_improvement(experiments, metric_direction)
-    dominant = _dominant_family(experiments)
+    dominant = _dominant_family(experiments, completed_only=completed_only)
 
     trigger_reasons: list[str] = []
     counter_required = False
@@ -138,7 +164,11 @@ def compute_anchor_metrics(
 
     return AnchorMetrics(
         total_completed_experiments=total_completed,
-        distinct_families=distinct_families(experiments),
+        distinct_families=(
+            distinct_families(experiments)
+            if completed_only
+            else distinct_attempted_families(experiments)
+        ),
         first_family_fraction=first_frac,
         dominant_family_fraction=dominant_frac,
         normalized_family_entropy=norm_entropy,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from anchorbreak.family import normalize_family
 
@@ -129,6 +129,19 @@ class ExperimentResult(BaseModel):
     def normalize_family_label(cls, value: str) -> str:
         return normalize_family(value)
 
+    @model_validator(mode="after")
+    def validate_repair_lineage(self) -> ExperimentResult:
+        """Reject self-referential repair lineage."""
+        if (
+            self.repair_of_experiment_id is not None
+            and self.repair_of_experiment_id == self.experiment_id
+        ):
+            raise ValueError(
+                "experiment_id cannot equal repair_of_experiment_id "
+                f"({self.experiment_id})"
+            )
+        return self
+
 
 class AnchorMetrics(BaseModel):
     """Premature-convergence and diversity metrics."""
@@ -153,6 +166,8 @@ class RunSummary(BaseModel):
     condition: Literal["baseline", "anchorbreak"]
     task_name: str
     experiment_budget: int
+    starter_evaluations: int = 1
+    policy_experiment_attempts: int = 0
     completed_experiments: int
     failed_experiments: int
     invalid_experiments: int
@@ -162,13 +177,15 @@ class RunSummary(BaseModel):
     absolute_improvement: float
     relative_improvement: float | None = None
     improvement_per_experiment: float
+    distinct_attempted_families: int = 0
     distinct_families: int
     normalized_family_entropy: float
     first_family_fraction: float
     dominant_family_fraction: float
     premature_convergence_score: float
+    repair_attempts: int = 0
     repaired_failures: int
-    recovery_rate: float
+    recovery_rate: float | None = None
     total_runtime_seconds: float
     estimated_api_cost: float | None = None
     benchmark_version: str | None = None
@@ -177,6 +194,15 @@ class RunSummary(BaseModel):
     score_range_min: float = 0.0
     score_range_max: float = 1.0
     hidden_evaluation: bool = False
+
+
+class ContractValidationResult(BaseModel):
+    """Result of bounded-mock predict() contract validation."""
+
+    passed: bool
+    error_type: str | None = None
+    error_message: str | None = None
+    sample_outputs: list[float] = Field(default_factory=list)
 
 
 class ParseMetricResult(BaseModel):

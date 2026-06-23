@@ -96,3 +96,15 @@ def test_save_resolved_config(mock_config, tmp_run_dir: Path):
 def test_config_overrides(mock_config_path: Path):
     config = load_config(mock_config_path, overrides={"experiment": {"budget": 5}})
     assert config.experiment.budget == 5
+
+
+def test_project_root_from_slurm_runtime_config(mock_config_path: Path, project_root: Path, tmp_path: Path):
+  """Runtime configs under runs/slurm_configs must still resolve prompts from project root."""
+  runtime_dir = project_root / "runs" / "slurm_configs" / "test_job"
+  runtime_dir.mkdir(parents=True)
+  runtime_config = runtime_dir / "anchorbreak.yaml"
+  runtime_config.write_text(mock_config_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+  config = load_config(runtime_config)
+  assert config.project_root == project_root
+  assert (config.project_root / "prompts" / "diverse_hypotheses.md").is_file()

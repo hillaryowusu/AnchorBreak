@@ -78,6 +78,10 @@ class WorkspaceManager:
         logger.info("Saved best method snapshot to %s", dest)
         return dest
 
+    def reset_from_parent(self, workspace: Path, parent: Path) -> Path:
+        """Restore a workspace to match its parent experiment state."""
+        return self._copy_repo(parent.resolve(), workspace.resolve())
+
     def cleanup(self, workspace: Path) -> None:
         """Remove a temporary workspace unless save_workspaces is enabled."""
         if self.save_workspaces:

@@ -26,6 +26,36 @@ export GEMINI_API_KEY="..."
 bash scripts/run_bounded_mock_comparison.sh
 ```
 
+## MLRC-Bench tasks
+
+Clone [MLRC-Bench](https://github.com/yunx-z/MLRC-Bench) beside this repo (or set `MLRC_ROOT`):
+
+```bash
+# sibling layout: anchor_break/  MLRC-Bench/
+export GEMINI_API_KEY="..."
+export MLRC_ROOT="../MLRC-Bench"   # optional if cloned as ../MLRC-Bench
+
+# List tasks
+python scripts/generate_mlrc_config.py --list
+
+# Generate config for any task (also done automatically by run.sh if missing)
+python scripts/generate_mlrc_config.py meta-learning
+
+# Run locally (CPU-only tasks like product-recommendation need a task conda env)
+TASK=product-recommendation TASK_ENV=product-recommendation RUN_LOCAL=1 \
+  bash scripts/run.sh --worker
+
+# Any other MLRC task
+TASK=machine_unlearning RUN_LOCAL=1 bash scripts/run.sh --worker
+
+# Slurm submit
+TASK=base-competition bash scripts/run.sh
+```
+
+Task-specific conda envs: create from each task's `scripts/environment.yml` under MLRC-Bench, or set `TASK_PYTHON` to the env's `python` binary. AnchorBreak itself runs in `.venv`; benchmark eval uses the task env.
+
+Configs live in `configs/mlrc/<task>.yaml`. Mock LLM (`--mock-llm`) is not supported for MLRC tasks.
+
 ## Layout
 
 | Path | Role |

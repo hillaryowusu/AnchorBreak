@@ -69,6 +69,32 @@ def test_json_source(tmp_path: Path):
     assert result.value == 0.75
 
 
+def test_json_list_source(tmp_path: Path):
+    output = tmp_path / "idea_evals.json"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(
+            {
+                "implementations": [
+                    {"performance": 0.25},
+                    {"performance": 0.5},
+                ]
+            }
+        )
+    )
+    config = MetricConfig(
+        name="score",
+        direction="maximize",
+        source="json",
+        output_file="idea_evals.json",
+        json_list_key="implementations",
+        json_key="performance",
+    )
+    result = parse_metric(config, tmp_path, "", "")
+    assert result.status == "ok"
+    assert result.value == 0.5
+
+
 def test_stderr_source():
     config = MetricConfig(
         name="loss",

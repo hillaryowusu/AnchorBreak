@@ -21,6 +21,13 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 
+def resolve_max_output_tokens(config: LLMConfig, metadata: dict[str, str] | None) -> int:
+    """Allow per-call token overrides via metadata['max_output_tokens']."""
+    if metadata and metadata.get("max_output_tokens"):
+        return int(metadata["max_output_tokens"])
+    return config.max_output_tokens
+
+
 class LLMClient(Protocol):
     """Provider-neutral structured-output LLM interface."""
 
@@ -163,6 +170,7 @@ class OpenAICompatibleLLMClient:
         last_error: Exception | None = None
         attempts = self.config.max_retries + 1
         user_with_schema = user_prompt + schema_instruction(response_model)
+        max_tokens = resolve_max_output_tokens(self.config, metadata)
 
         for attempt in range(attempts):
             try:
@@ -175,7 +183,7 @@ class OpenAICompatibleLLMClient:
                         ],
                         response_format=response_model,
                         temperature=self.config.temperature,
-                        max_tokens=self.config.max_output_tokens,
+                        max_tokens=max_tokens,
                     )
                     message = completion.choices[0].message
                     if message.parsed is not None:
@@ -191,7 +199,7 @@ class OpenAICompatibleLLMClient:
                     ],
                     response_format={"type": "json_object"},
                     temperature=self.config.temperature,
-                    max_tokens=self.config.max_output_tokens,
+                    max_tokens=max_tokens,
                 )
                 content = completion.choices[0].message.content or ""
                 parsed = parse_structured_response(content, response_model)
@@ -272,6 +280,7 @@ class GeminiLLMClient:
         last_error: Exception | None = None
         attempts = self.config.max_retries + 1
         prompt = f"{system_prompt}\n\n{user_prompt}{schema_instruction(response_model)}"
+        max_tokens = resolve_max_output_tokens(self.config, metadata)
 
         for attempt in range(attempts):
             try:
@@ -281,7 +290,7 @@ class GeminiLLMClient:
                     contents=prompt,
                     config=self._types.GenerateContentConfig(
                         temperature=self.config.temperature,
-                        max_output_tokens=self.config.max_output_tokens,
+                        max_output_tokens=max_tokens,
                         response_mime_type="application/json",
                         response_schema=response_model.model_json_schema(),
                     ),
@@ -359,12 +368,13 @@ class AnthropicLLMClient:
         last_error: Exception | None = None
         attempts = self.config.max_retries + 1
         user_with_schema = user_prompt + schema_instruction(response_model)
+        max_tokens = resolve_max_output_tokens(self.config, metadata)
 
         for attempt in range(attempts):
             try:
                 message = self.client.messages.create(
                     model=self.config.model,
-                    max_tokens=self.config.max_output_tokens,
+                    max_tokens=max_tokens,
                     temperature=self.config.temperature,
                     system=system_prompt,
                     messages=[{"role": "user", "content": user_with_schema}],

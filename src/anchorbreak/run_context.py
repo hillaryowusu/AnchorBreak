@@ -61,7 +61,7 @@ def write_run_metadata(
         random_seed=config.experiment.random_seed,
         model_name=config.llm.model,
         benchmark_version=bench.get("benchmark_version"),
-        benchmark_kind=bench.get("benchmark_kind"),
+        benchmark_kind=bench.get("benchmark_kind") or config.task.benchmark_kind,
         score_range_min=bench.get("score_range_min", 0.0),
         score_range_max=bench.get("score_range_max", 1.0),
         hidden_evaluation=bench.get("hidden_evaluation", False),
