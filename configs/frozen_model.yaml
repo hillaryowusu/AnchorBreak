@@ -1,31 +1,9 @@
-selection:
-  model_id: gemini-3.1-flash-lite
-  provider: gemini
-  temperature: 0.2
-  max_output_tokens: 4000
-  max_retries: 3
-  api_key_env: GEMINI_API_KEY
-  selection_date: '2026-06-23T02:33:14.775503+00:00'
-  bakeoff_run_id: bakeoff_gemini_20260623_023055
-  rank_metrics:
-    model_id: gemini-3.1-flash-lite
-    structured_output_validity: 1.0
-    patch_application_success: 1.0
-    compile_success: 1.0
-    protected_path_compliance: 1.0
-    hypothesis_family_diversity: 9
-    counter_hypothesis_family_switching: 1.0
-    latency_seconds: 1.429008072038414
-    final_mock_score: 2.1
-    probe_latency_seconds: 1.213289398001507
-    best_experiment_id: exp_008
-    run_dir: runs/anchorbreak_mock_task_20260623_023239_2d83
+# Live model for MLRC runs. Regenerate via bakeoff or copy from frozen_model.example.yaml.
 llm:
   provider: gemini
-  model: gemini-3.1-flash-lite
+  model: gemini-3-flash-preview
   api_key_env: GEMINI_API_KEY
-  base_url: null
   temperature: 0.2
-  max_output_tokens: 4000
-  code_edit_max_output_tokens: 12000
+  max_output_tokens: 8000
+  code_edit_max_output_tokens: 16000
   max_retries: 3
