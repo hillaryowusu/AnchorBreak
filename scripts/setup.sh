@@ -100,6 +100,12 @@ if [[ ! -f "${SECRETS_DIR}/secrets.env" ]]; then
   echo "Created ${SECRETS_DIR}/secrets.env — add your GEMINI_API_KEY before LLM runs."
 fi
 
+if [[ ! -f configs/frozen_model.yaml ]]; then
+  cp configs/frozen_model.example.yaml configs/frozen_model.yaml
+  echo "Created configs/frozen_model.yaml (gitignored) from Gemini example."
+  echo "  For Ollama: cp configs/frozen_model.ollama.example.yaml configs/frozen_model.yaml"
+fi
+
 echo ""
 echo "Setup complete. Next steps:"
 echo "  source .venv/bin/activate"

@@ -61,7 +61,7 @@ Task-specific conda envs: create from each task's `scripts/environment.yml` unde
 
 Configs live in `configs/mlrc/<task>.yaml`. Mock LLM (`--mock-llm`) is not supported for MLRC tasks.
 
-Set the LLM in `configs/frozen_model.yaml` (see `configs/frozen_model.example.yaml` or `configs/frozen_model.ollama.example.yaml` for local Ollama) or run the model bakeoff. Experiment outputs go to `runs/` and are gitignored.
+Set the LLM in `configs/frozen_model.yaml` (see `configs/frozen_model.example.yaml` or `configs/frozen_model.ollama.example.yaml`). That file is **gitignored** so `git pull` / commits will not overwrite your local model choice. Experiment outputs go to `runs/` and are gitignored.
 
 ## Layout
 

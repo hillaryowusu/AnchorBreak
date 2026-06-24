@@ -203,19 +203,11 @@ load_secrets() {
   if [[ "${MOCK_LLM}" == "1" ]]; then
     return
   fi
-  local provider
-  provider="$(cd "${ROOT}" && python - <<'PY'
-import yaml
-from pathlib import Path
-
-frozen_path = Path("configs/frozen_model.yaml")
-if not frozen_path.exists():
-    print("gemini")
-else:
-    data = yaml.safe_load(frozen_path.read_text(encoding="utf-8")) or {}
-    print(data.get("llm", {}).get("provider", "gemini"))
-PY
-)"
+  local provider="gemini"
+  if [[ -f "${ROOT}/configs/frozen_model.yaml" ]]; then
+    provider="$(grep -E '^  provider:' "${ROOT}/configs/frozen_model.yaml" | head -1 | awk '{print $2}')"
+    provider="${provider:-gemini}"
+  fi
   if [[ "${provider}" == "ollama" ]]; then
     return
   fi
