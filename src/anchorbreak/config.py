@@ -85,7 +85,7 @@ class MetricConfig(BaseModel):
 class LLMConfig(BaseModel):
     """LLM provider configuration."""
 
-    provider: Literal["openai", "openai_compatible", "gemini", "anthropic"] = "openai"
+    provider: Literal["openai", "openai_compatible", "gemini", "anthropic", "ollama"] = "openai"
     model: str = "placeholder-model"
     api_key_env: str | None = None
     base_url: str | None = None

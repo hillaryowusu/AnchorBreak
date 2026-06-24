@@ -24,6 +24,11 @@ anchorbreak run --config configs/anchorbreak.yaml --mock-llm
 # Live Gemini comparison
 export GEMINI_API_KEY="..."
 bash scripts/run_bounded_mock_comparison.sh
+
+# Local Ollama (no API key)
+ollama pull qwen2.5-coder:14b
+cp configs/frozen_model.ollama.example.yaml configs/frozen_model.yaml
+anchorbreak run --config configs/anchorbreak.yaml
 ```
 
 ## MLRC-Bench tasks
@@ -56,7 +61,7 @@ Task-specific conda envs: create from each task's `scripts/environment.yml` unde
 
 Configs live in `configs/mlrc/<task>.yaml`. Mock LLM (`--mock-llm`) is not supported for MLRC tasks.
 
-Set the LLM in `configs/frozen_model.yaml` (see `configs/frozen_model.example.yaml`) or run the model bakeoff. Experiment outputs go to `runs/` and are gitignored.
+Set the LLM in `configs/frozen_model.yaml` (see `configs/frozen_model.example.yaml` or `configs/frozen_model.ollama.example.yaml` for local Ollama) or run the model bakeoff. Experiment outputs go to `runs/` and are gitignored.
 
 ## Layout
 
@@ -70,6 +75,6 @@ Set the LLM in `configs/frozen_model.yaml` (see `configs/frozen_model.example.ya
 | `scripts/` | Setup, validation, comparison |
 | `prompts/` | LLM prompt templates |
 
-API keys: copy `configs/secrets.env.example` to `~/.config/anchorbreak/secrets.env` or set `GEMINI_API_KEY` in the environment. Never commit keys.
+API keys: copy `configs/secrets.env.example` to `~/.config/anchorbreak/secrets.env` or set `GEMINI_API_KEY` in the environment. Ollama runs need no API key (`pip install -e ".[openai]"` and `ollama serve`). Never commit keys.
 
 See `docs/REPRODUCIBILITY.md` for full reproduction steps.

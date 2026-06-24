@@ -11,6 +11,7 @@ Given the hypothesis, failure details, and task constraints, produce a repair pa
 - The repaired file must be valid Python with correct indentation.
 - The patch must be a complete unified diff: every `if`, `for`, `def`, and `class` block must be fully closed.
 - Hunk headers (`@@ ... @@`) must match the **current source** line numbers and context exactly.
+- The source is shown with line numbers (`   1 | ...`). Use those line numbers in hunk headers.
 - Do not reuse line numbers or context from a previous failed patch.
 - Do not truncate the patch mid-block.
 

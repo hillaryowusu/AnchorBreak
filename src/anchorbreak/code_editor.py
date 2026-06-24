@@ -17,6 +17,112 @@ logger = logging.getLogger(__name__)
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
+def _normalize_line(text: str) -> str:
+    return text.rstrip("\n\r")
+
+
+def normalize_patch_text(patch: str) -> str:
+    """Normalize common LLM patch formatting issues."""
+    text = patch.strip()
+    fence = re.match(r"```(?:diff)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
+    if fence:
+        text = fence.group(1).strip()
+
+    normalized_lines: list[str] = []
+    for line in text.splitlines():
+        if line.startswith("--- a/"):
+            normalized_lines.append("--- " + line[6:])
+        elif line.startswith("+++ b/"):
+            normalized_lines.append("+++ " + line[6:])
+        elif line.startswith("--- b/"):
+            normalized_lines.append("--- " + line[6:])
+        else:
+            normalized_lines.append(line)
+
+    normalized = "\n".join(normalized_lines)
+    if normalized and not normalized.endswith("\n"):
+        normalized += "\n"
+    return normalized
+
+
+def _hunk_old_lines(hunk_body: list[str]) -> list[str]:
+    """Extract expected pre-image lines from a unified diff hunk."""
+    old_lines: list[str] = []
+    for hline in hunk_body:
+        if hline.startswith(" ") or hline.startswith("-"):
+            old_lines.append(_normalize_line(hline[1:]))
+    return old_lines
+
+
+def _advance_to_line(lines: list[str], cursor: int, expected: str) -> int | None:
+    """Advance cursor, skipping blank file lines until `expected` is found."""
+    while cursor < len(lines):
+        actual = _normalize_line(lines[cursor])
+        if actual == expected:
+            return cursor
+        if actual == "":
+            cursor += 1
+            continue
+        return None
+    return None
+
+
+def _flexible_match_at(file_lines: list[str], old_lines: list[str], start: int) -> bool:
+    """Match hunk context allowing extra blank lines in the file."""
+    cursor = start
+    for expected in old_lines:
+        cursor = _advance_to_line(file_lines, cursor, expected)
+        if cursor is None:
+            return False
+        cursor += 1
+    return True
+
+
+def _find_hunk_start(lines: list[str], hunk_body: list[str], hint: int) -> int | None:
+    """Locate hunk position by matching context, not only the header line number."""
+    old_lines = _hunk_old_lines(hunk_body)
+    if not old_lines:
+        return hint
+
+    file_lines = [_normalize_line(line) for line in lines]
+    window_start = max(0, hint - 40)
+    window_end = min(len(file_lines), hint + 41)
+    for start in range(window_start, window_end):
+        if _flexible_match_at(file_lines, old_lines, start):
+            return start
+
+    for start in range(len(file_lines)):
+        if _flexible_match_at(file_lines, old_lines, start):
+            return start
+    return None
+
+
+def _trim_hunk_body(hunk_body: list[str], old_count: int) -> list[str]:
+    """Keep only hunk lines declared by the @@ header; drop orphan LLM context."""
+    trimmed: list[str] = []
+    old_used = 0
+    for hline in hunk_body:
+        if not hline:
+            break
+        if hline.startswith(" "):
+            if old_used >= old_count:
+                break
+            trimmed.append(hline)
+            old_used += 1
+        elif hline.startswith("-"):
+            if old_used >= old_count:
+                break
+            trimmed.append(hline)
+            old_used += 1
+        elif hline.startswith("+"):
+            trimmed.append(hline)
+        elif hline.startswith("\\"):
+            trimmed.append(hline)
+        else:
+            break
+    return trimmed
+
+
 @dataclass
 class ApplyPatchResult:
     """Result of applying a patch to a workspace."""
@@ -67,7 +173,9 @@ def _apply_unified_patch(workspace: Path, patch_text: str) -> ApplyPatchResult:
             current_hunk = [line]
             continue
         if current_hunk is not None and current_file:
-            current_hunk.append(line)
+            if line.startswith((" ", "-", "+", "\\")):
+                current_hunk.append(line)
+            continue
 
     if current_file and current_hunk:
         hunks.append((current_file, current_hunk))
@@ -83,19 +191,48 @@ def _apply_unified_patch(workspace: Path, patch_text: str) -> ApplyPatchResult:
         if not match:
             return ApplyPatchResult(success=False, error_message=f"Invalid hunk header: {header}")
 
-        old_start = int(match.group(1)) - 1
-        cursor = old_start
-        result_lines = lines[:old_start]
         hunk_body = hunk_lines[1:]
+        old_count = int(match.group(2) or 1)
+        hunk_body = _trim_hunk_body(hunk_body, old_count)
+        hint = int(match.group(1)) - 1
+        start = _find_hunk_start(lines, hunk_body, hint)
+        if start is None:
+            return ApplyPatchResult(
+                success=False,
+                error_message="Patch context mismatch: hunk lines not found in target file",
+            )
+
+        cursor = start
+        result_lines = lines[:start]
 
         for hline in hunk_body:
             if hline.startswith(" "):
-                if cursor >= len(lines):
-                    return ApplyPatchResult(success=False, error_message="Patch context mismatch")
-                result_lines.append(lines[cursor])
-                cursor += 1
+                expected = _normalize_line(hline[1:])
+                matched = _advance_to_line(lines, cursor, expected)
+                if matched is None:
+                    return ApplyPatchResult(
+                        success=False,
+                        error_message=(
+                            f"Patch context mismatch near line {cursor + 1}: "
+                            f"expected {expected!r}"
+                        ),
+                    )
+                result_lines.extend(lines[cursor:matched])
+                result_lines.append(lines[matched])
+                cursor = matched + 1
             elif hline.startswith("-"):
-                cursor += 1
+                expected = _normalize_line(hline[1:])
+                matched = _advance_to_line(lines, cursor, expected)
+                if matched is None:
+                    return ApplyPatchResult(
+                        success=False,
+                        error_message=(
+                            f"Patch removal mismatch near line {cursor + 1}: "
+                            f"expected {expected!r}"
+                        ),
+                    )
+                result_lines.extend(lines[cursor:matched])
+                cursor = matched + 1
             elif hline.startswith("+"):
                 addition = hline[1:]
                 result_lines.append(addition + ("\n" if not addition.endswith("\n") else ""))
@@ -164,7 +301,8 @@ def validate_and_apply_edit(
     if not safety.valid:
         return safety, ApplyPatchResult(success=False, error_message="; ".join(safety.reasons)), None
 
-    apply_result = apply_patch(workspace, edit.patch)
+    normalized_patch = normalize_patch_text(edit.patch)
+    apply_result = apply_patch(workspace, normalized_patch)
     if not apply_result.success:
         return safety, apply_result, None
 

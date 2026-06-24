@@ -70,3 +70,63 @@ def test_reject_unsafe_patch(workspace_copy: Path):
         max_lines=500,
     )
     assert result.valid is False
+
+
+def test_normalize_patch_strips_ab_prefixes():
+    from anchorbreak.code_editor import normalize_patch_text
+
+    patch = normalize_patch_text(
+        "--- a/methods/MyMethod.py\n+++ b/methods/MyMethod.py\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+    )
+    assert patch.startswith("--- methods/MyMethod.py")
+    assert "+++ methods/MyMethod.py" in patch
+
+
+def test_apply_patch_wrong_hunk_line_number_still_matches_context(workspace_copy: Path):
+    """LLMs often emit wrong @@ line numbers; context matching should still apply."""
+    patch = """--- method.py
++++ method.py
+@@ -99,7 +99,8 @@
+     x1 = float(features["x1"])
+     x2 = float(features["x2"])
++    x3 = float(features["x3"])
+     # Starter uses only two features; x3/x4 may matter on hidden regimes.
+-    prediction = 0.5 * x1 + 0.2 * x2
++    prediction = 0.5 * x1 + 0.2 * x2 + 0.15 * x3
+     return prediction
+"""
+    result = apply_patch(workspace_copy, patch)
+    assert result.success is True
+    content = (workspace_copy / "method.py").read_text()
+    assert "x3 = float(features" in content
+
+
+def test_apply_patch_rejects_wrong_context(workspace_copy: Path):
+    patch = """--- method.py
++++ method.py
+@@ -1,3 +1,3 @@
+ def predict(features):
+-    x1, x2 = features
++    x1, x2, x3 = features
+     return 1.0 * x1
+"""
+    result = apply_patch(workspace_copy, patch)
+    assert result.success is False
+    assert "mismatch" in (result.error_message or "").lower()
+
+
+def test_apply_patch_tolerates_extra_blank_lines_in_file(tmp_path: Path):
+  workspace = tmp_path / "ws"
+  workspace.mkdir()
+  target = workspace / "method.py"
+  target.write_text("alpha\n\nbeta\n", encoding="utf-8")
+  patch = """--- method.py
++++ method.py
+@@ -1,2 +1,2 @@
+ alpha
+-beta
++gamma
+"""
+  result = apply_patch(workspace, patch)
+  assert result.success is True
+  assert target.read_text() == "alpha\n\ngamma\n"

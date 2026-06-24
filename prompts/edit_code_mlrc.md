@@ -18,6 +18,7 @@ Given the task summary, selected hypothesis, relevant source code, editable path
 - Use standard unified diff format with `--- methods/<file>` and `+++ methods/<file>` headers and `@@` hunks (no `a/` or `b/` prefix).
 - The patch must be complete: never truncate mid-function, mid-block, or mid-hunk.
 - Hunk headers must match the provided source file exactly.
+- The source is shown with line numbers (`   1 | ...`). Use those line numbers in `@@` hunk headers.
 - Modify at most the allowed number of files and lines.
 - List every modified file in files_modified.
 - Provide a brief explanation of the edit.

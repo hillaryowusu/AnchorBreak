@@ -14,7 +14,11 @@ from pydantic import BaseModel, ValidationError
 
 from anchorbreak.config import LLMConfig
 from anchorbreak.schemas import CodeEdit, DiverseHypothesesResponse, Hypothesis
-from anchorbreak.structured_output import parse_structured_response, schema_instruction
+from anchorbreak.structured_output import (
+    build_structured_user_prompt,
+    parse_structured_response,
+    schema_instruction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +105,12 @@ class LoggingLLMClient:
         return result
 
 
-def _resolve_api_key(config: LLMConfig, fallback_envs: list[str]) -> str:
+def _resolve_api_key(
+    config: LLMConfig,
+    fallback_envs: list[str],
+    *,
+    default: str | None = None,
+) -> str:
     env_names = [config.api_key_env] if config.api_key_env else []
     env_names.extend(fallback_envs)
     for name in env_names:
@@ -110,6 +119,8 @@ def _resolve_api_key(config: LLMConfig, fallback_envs: list[str]) -> str:
         value = os.environ.get(name)
         if value:
             return value
+    if default is not None:
+        return default
     joined = ", ".join(name for name in env_names if name)
     raise EnvironmentError(
         f"API key not found. Set one of: {joined}"
@@ -141,7 +152,13 @@ def _gemini_retry_delay_seconds(exc: Exception) -> float:
 class OpenAICompatibleLLMClient:
     """Structured-output client for OpenAI and OpenAI-compatible APIs."""
 
-    def __init__(self, config: LLMConfig, *, fallback_envs: list[str]) -> None:
+    def __init__(
+        self,
+        config: LLMConfig,
+        *,
+        fallback_envs: list[str],
+        default_api_key: str | None = None,
+    ) -> None:
         try:
             from openai import APIConnectionError, APIStatusError, OpenAI, RateLimitError
         except ImportError as exc:
@@ -150,7 +167,7 @@ class OpenAICompatibleLLMClient:
                 "Install with: pip install 'anchorbreak[openai]'"
             ) from exc
 
-        api_key = _resolve_api_key(config, fallback_envs)
+        api_key = _resolve_api_key(config, fallback_envs, default=default_api_key)
         client_kwargs: dict[str, str] = {"api_key": api_key}
         if config.base_url:
             client_kwargs["base_url"] = config.base_url
@@ -169,10 +186,15 @@ class OpenAICompatibleLLMClient:
     ) -> T:
         last_error: Exception | None = None
         attempts = self.config.max_retries + 1
-        user_with_schema = user_prompt + schema_instruction(response_model)
         max_tokens = resolve_max_output_tokens(self.config, metadata)
 
         for attempt in range(attempts):
+            user_with_schema = build_structured_user_prompt(
+                user_prompt,
+                response_model,
+                attempt=attempt,
+                last_error=last_error,
+            )
             try:
                 if self.config.provider == "openai" and self.config.base_url is None:
                     completion = self.client.beta.chat.completions.parse(
@@ -236,6 +258,27 @@ class OpenAILLMClient(OpenAICompatibleLLMClient):
         super().__init__(config, fallback_envs=["OPENAI_API_KEY"])
 
 
+class OllamaLLMClient(OpenAICompatibleLLMClient):
+    """Structured-output client for local Ollama (OpenAI-compatible API)."""
+
+    def __init__(self, config: LLMConfig) -> None:
+        base_url = config.base_url or os.environ.get(
+            "OLLAMA_BASE_URL", "http://localhost:11434/v1"
+        )
+        merged = config.model_copy(
+            update={
+                "provider": "openai_compatible",
+                "base_url": base_url,
+                "api_key_env": config.api_key_env or "OLLAMA_API_KEY",
+            }
+        )
+        super().__init__(
+            merged,
+            fallback_envs=["OLLAMA_API_KEY"],
+            default_api_key="ollama",
+        )
+
+
 class GeminiLLMClient:
     """Structured-output client using the Google GenAI SDK."""
 
@@ -279,10 +322,13 @@ class GeminiLLMClient:
     ) -> T:
         last_error: Exception | None = None
         attempts = self.config.max_retries + 1
-        prompt = f"{system_prompt}\n\n{user_prompt}{schema_instruction(response_model)}"
         max_tokens = resolve_max_output_tokens(self.config, metadata)
 
         for attempt in range(attempts):
+            prompt = (
+                f"{system_prompt}\n\n"
+                f"{build_structured_user_prompt(user_prompt, response_model, attempt=attempt, last_error=last_error)}"
+            )
             try:
                 self._throttle()
                 response = self.client.models.generate_content(
@@ -367,10 +413,15 @@ class AnthropicLLMClient:
     ) -> T:
         last_error: Exception | None = None
         attempts = self.config.max_retries + 1
-        user_with_schema = user_prompt + schema_instruction(response_model)
         max_tokens = resolve_max_output_tokens(self.config, metadata)
 
         for attempt in range(attempts):
+            user_with_schema = build_structured_user_prompt(
+                user_prompt,
+                response_model,
+                attempt=attempt,
+                last_error=last_error,
+            )
             try:
                 message = self.client.messages.create(
                     model=self.config.model,
@@ -796,6 +847,8 @@ def create_llm_client(
         )
     elif config.provider == "gemini":
         inner = GeminiLLMClient(config)
+    elif config.provider == "ollama":
+        inner = OllamaLLMClient(config)
     elif config.provider == "anthropic":
         inner = AnthropicLLMClient(config)
     else:

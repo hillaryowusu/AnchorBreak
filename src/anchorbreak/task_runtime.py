@@ -101,6 +101,7 @@ def read_workspace_code(
     paths: list[str],
     *,
     max_chars: int = 12_000,
+    numbered: bool = True,
 ) -> str:
     """Read editable workspace files for LLM prompts."""
     chunks: list[str] = []
@@ -113,6 +114,9 @@ def read_workspace_code(
             content = path.read_text(encoding="utf-8")
         except OSError:
             continue
+        if numbered:
+            lines = content.splitlines()
+            content = "\n".join(f"{index:4d} | {line}" for index, line in enumerate(lines, start=1))
         if total + len(content) > max_chars:
             content = content[: max_chars - total]
         chunks.append(f"### {rel}\n{content}")

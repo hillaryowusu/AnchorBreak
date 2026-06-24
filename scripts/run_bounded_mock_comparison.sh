@@ -22,12 +22,29 @@ if [[ -z "${GEMINI_API_KEY:-}" && -f "${SECRETS}" ]]; then
   # shellcheck disable=SC1090
   source "${SECRETS}"
 fi
-if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+
+PROVIDER="$(python - <<'PY'
+import yaml
+from pathlib import Path
+
+frozen_path = Path("configs/frozen_model.yaml")
+if not frozen_path.exists():
+    print("gemini")
+else:
+    data = yaml.safe_load(frozen_path.read_text(encoding="utf-8")) or {}
+    print(data.get("llm", {}).get("provider", "gemini"))
+PY
+)"
+
+if [[ "${PROVIDER}" != "ollama" && -z "${GEMINI_API_KEY:-}" ]]; then
   echo "ERROR: Set GEMINI_API_KEY or create ${SECRETS}" >&2
+  echo "       (or use Ollama: cp configs/frozen_model.ollama.example.yaml configs/frozen_model.yaml)" >&2
   exit 1
 fi
 
-export GEMINI_MIN_REQUEST_INTERVAL="${GEMINI_MIN_REQUEST_INTERVAL:-5}"
+if [[ "${PROVIDER}" != "ollama" ]]; then
+  export GEMINI_MIN_REQUEST_INTERVAL="${GEMINI_MIN_REQUEST_INTERVAL:-5}"
+fi
 OUT_DIR="${ROOT}/runs/comparison_bounded_mock"
 BASELINE_DIR="${BASELINE_DIR:-}"
 ANCHOR_DIR="${ANCHOR_DIR:-}"

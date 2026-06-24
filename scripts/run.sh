@@ -198,7 +198,26 @@ load_secrets() {
     # shellcheck disable=SC1090
     source "${secrets}"
   fi
-  if [[ "${MOCK_LLM}" != "1" && -z "${GEMINI_API_KEY:-}" ]]; then
+  if [[ "${MOCK_LLM}" == "1" ]]; then
+    return
+  fi
+  local provider
+  provider="$(cd "${ROOT}" && python - <<'PY'
+import yaml
+from pathlib import Path
+
+frozen_path = Path("configs/frozen_model.yaml")
+if not frozen_path.exists():
+    print("gemini")
+else:
+    data = yaml.safe_load(frozen_path.read_text(encoding="utf-8")) or {}
+    print(data.get("llm", {}).get("provider", "gemini"))
+PY
+)"
+  if [[ "${provider}" == "ollama" ]]; then
+    return
+  fi
+  if [[ -z "${GEMINI_API_KEY:-}" ]]; then
     echo "ERROR: Set GEMINI_API_KEY or MOCK_LLM=1 (secrets file: ${secrets})" >&2
     exit 1
   fi
