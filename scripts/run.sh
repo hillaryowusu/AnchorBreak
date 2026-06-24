@@ -181,10 +181,12 @@ data["logging"] = {
 }
 
 if os.environ.get("MOCK_LLM", "0") != "1":
-    frozen_path = Path(src).resolve().parent.parent / "frozen_model.yaml"
+    frozen_path = root / "configs" / "frozen_model.yaml"
     if frozen_path.exists():
-        frozen = yaml.safe_load(frozen_path.read_text(encoding="utf-8"))
+        frozen = yaml.safe_load(frozen_path.read_text(encoding="utf-8")) or {}
         data["llm"] = {**data.get("llm", {}), **frozen.get("llm", {})}
+    else:
+        print(f"WARN: frozen model config not found: {frozen_path}", file=sys.stderr)
 
 Path(dst).parent.mkdir(parents=True, exist_ok=True)
 Path(dst).write_text(yaml.dump(data, default_flow_style=False, sort_keys=False), encoding="utf-8")
@@ -233,6 +235,12 @@ run_worker() {
 
   echo "============ AnchorBreak worker started: $(date) ============="
   echo "ROOT=${ROOT} TASK=${TASK} MODE=${MODE} MOCK_LLM=${MOCK_LLM}"
+  if [[ "${MOCK_LLM}" != "1" && -f "${ROOT}/configs/frozen_model.yaml" ]]; then
+    local llm_provider llm_model
+    llm_provider="$(grep -E '^  provider:' "${ROOT}/configs/frozen_model.yaml" | head -1 | awk '{print $2}')"
+    llm_model="$(grep -E '^  model:' "${ROOT}/configs/frozen_model.yaml" | head -1 | awk '{print $2}')"
+    echo "LLM provider: ${llm_provider:-?}  model: ${llm_model:-?}"
+  fi
 
   if [[ -f /usr/share/Modules/init/bash ]]; then
     # shellcheck disable=SC1091
