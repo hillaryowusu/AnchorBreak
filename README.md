@@ -2,6 +2,13 @@
 
 Semi-autonomous ML research agent comparing a **Greedy Baseline** vs **AnchorBreak** (hypothesis diversity + counter-hypotheses) on a bounded mock benchmark.
 
+## About
+
+AnchorBreak was designed and developed by Hillary Nana Yaa Owusu for AnchorCouncil, a team project at the AI for Science Hackathon, Machine Learning Summer School (MLSS) NYC 2026. It detects when an automated research agent has stopped making progress and prompts a different approach.
+
+- Project run record: https://columbia-pi.vercel.app/
+- Development tools: written in the Cursor IDE, whose AI agent assisted with coding and repository tasks.
+
 ## Setup
 
 ```bash
